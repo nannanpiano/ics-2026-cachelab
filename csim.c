@@ -48,18 +48,55 @@ static void usage(const char *prog)
     printf("  linux>  %s -v -s 8 -E 2 -b 4 -t traces/yi.trace\n", prog);
 }
 
-/*
- * TODO: Simulate one data access at addr.
- * Extract the set index and tag, then update the cache state and counters
- * for a hit, a miss, or a miss with an LRU eviction. An eviction also counts
- * as a miss. Handle s == 0 and s + b == 64 without shifting by 64 bits.
- * If verbose is set, append " hit", " miss", or " miss eviction" without
- * a newline. replay() prints the trace entry and the trailing newline.
- */
+/* access_cache - simulate one data access at addr with LRU replacement */
 static void access_cache(uint64_t addr)
 {
-    (void)addr;
-    (void)tick;
+    uint64_t set_index, tag;
+    line_t *set, *victim;
+    int i;
+
+    /* avoid shifting by 64 when s == 0 or b + s == 64 */
+    set_index = (s == 0) ? 0 : ((addr >> b) & (((uint64_t)1 << s) - 1));
+    tag = (b + s >= 64) ? 0 : (addr >> (b + s));
+
+    set = cache + (size_t)set_index * (size_t)E;
+    tick++;
+
+    /* Hit: the block is already in this set. */
+    for (i = 0; i < E; i++) {
+        if (set[i].valid && set[i].tag == tag) {
+            set[i].last_used = tick;
+            hits++;
+            if (verbose)
+                printf(" hit");
+            return;
+        }
+    }
+
+    /* Miss: use an invalid line if there is one, otherwise the LRU line. */
+    misses++;
+    victim = NULL;
+    for (i = 0; i < E; i++) {
+        if (!set[i].valid) {
+            victim = &set[i];
+            break;
+        }
+    }
+    if (victim == NULL) {
+        victim = &set[0];
+        for (i = 1; i < E; i++)
+            if (set[i].last_used < victim->last_used)
+                victim = &set[i];
+        evictions++;
+        if (verbose)
+            printf(" miss eviction");
+    } else if (verbose) {
+        printf(" miss");
+    }
+
+    victim->valid = 1;
+    victim->tag = tag;
+    victim->last_used = tick;
 }
 
 /* replay - run every data access in the trace through the cache */

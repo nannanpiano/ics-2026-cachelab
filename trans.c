@@ -22,12 +22,112 @@ int is_transpose(int M, int N, int A[N][M], int B[M][N]);
 char transpose_submit_desc[] = "Transpose submission";
 void transpose_submit(int M, int N, int A[N][M], int B[M][N])
 {
+    int i, j, k, l;
+    int a0, a1, a2, a3, a4, a5, a6, a7;
+
+    if (M == 32 && N == 32) {
+        /* 8x8 blocks: copy rows of A into B, then transpose inside B */
+        for (i = 0; i < N; i += 8)
+            for (j = 0; j < M; j += 8) {
+                for (k = 0; k < 8; k++) {
+                    a0 = A[i + k][j];     a1 = A[i + k][j + 1];
+                    a2 = A[i + k][j + 2]; a3 = A[i + k][j + 3];
+                    a4 = A[i + k][j + 4]; a5 = A[i + k][j + 5];
+                    a6 = A[i + k][j + 6]; a7 = A[i + k][j + 7];
+                    B[j + k][i] = a0;     B[j + k][i + 1] = a1;
+                    B[j + k][i + 2] = a2; B[j + k][i + 3] = a3;
+                    B[j + k][i + 4] = a4; B[j + k][i + 5] = a5;
+                    B[j + k][i + 6] = a6; B[j + k][i + 7] = a7;
+                }
+                for (k = 0; k < 8; k++)
+                    for (l = k + 1; l < 8; l++) {
+                        a0 = B[j + k][i + l];
+                        B[j + k][i + l] = B[j + l][i + k];
+                        B[j + l][i + k] = a0;
+                    }
+            }
+    } else if (M == 64 && N == 64) {
+        /* 8x8 blocks handled as 4x4 quarters; rows r and r+4 share a set */
+        for (i = 0; i < N; i += 8)
+            for (j = 0; j < M; j += 8) {
+                for (k = i; k < i + 4; k++) {
+                    a0 = A[k][j];     a1 = A[k][j + 1];
+                    a2 = A[k][j + 2]; a3 = A[k][j + 3];
+                    a4 = A[k][j + 4]; a5 = A[k][j + 5];
+                    a6 = A[k][j + 6]; a7 = A[k][j + 7];
+                    B[j][k] = a0;         B[j + 1][k] = a1;
+                    B[j + 2][k] = a2;     B[j + 3][k] = a3;
+                    B[j][k + 4] = a4;     B[j + 1][k + 4] = a5;
+                    B[j + 2][k + 4] = a6; B[j + 3][k + 4] = a7;
+                }
+                for (k = j; k < j + 4; k++) {
+                    a0 = A[i + 4][k]; a1 = A[i + 5][k];
+                    a2 = A[i + 6][k]; a3 = A[i + 7][k];
+                    a4 = B[k][i + 4]; a5 = B[k][i + 5];
+                    a6 = B[k][i + 6]; a7 = B[k][i + 7];
+                    B[k][i + 4] = a0;     B[k][i + 5] = a1;
+                    B[k][i + 6] = a2;     B[k][i + 7] = a3;
+                    B[k + 4][i] = a4;     B[k + 4][i + 1] = a5;
+                    B[k + 4][i + 2] = a6; B[k + 4][i + 3] = a7;
+                }
+                for (k = i + 4; k < i + 8; k++) {
+                    a0 = A[k][j + 4]; a1 = A[k][j + 5];
+                    a2 = A[k][j + 6]; a3 = A[k][j + 7];
+                    B[j + 4][k] = a0; B[j + 5][k] = a1;
+                    B[j + 6][k] = a2; B[j + 7][k] = a3;
+                }
+            }
+    } else {
+        /* other sizes (61x67): 17x4 blocks */
+        for (i = 0; i < N; i += 17)
+            for (j = 0; j < M; j += 4)
+                for (k = i; k < i + 17 && k < N; k++) {
+                    if (j + 4 <= M) {
+                        a0 = A[k][j];     a1 = A[k][j + 1];
+                        a2 = A[k][j + 2]; a3 = A[k][j + 3];
+                        B[j][k] = a0;     B[j + 1][k] = a1;
+                        B[j + 2][k] = a2; B[j + 3][k] = a3;
+                    } else {
+                        for (l = j; l < M; l++)
+                            B[l][k] = A[k][l];
+                    }
+                }
+    }
 }
 
 /*
  * You can define additional transpose functions below. We've defined
  * a simple one below to help you get started.
  */
+
+/*
+ * block8 - Plain 8x8 blocking, for M and N that are multiples of 8.
+ */
+char block8_desc[] = "Plain 8x8 blocking with 8 temporaries";
+void block8(int M, int N, int A[N][M], int B[M][N])
+{
+    int i, j, k;
+    int a0, a1, a2, a3, a4, a5, a6, a7;
+
+    if (M % 8 != 0 || N % 8 != 0) {
+        for (i = 0; i < N; i++)
+            for (j = 0; j < M; j++)
+                B[j][i] = A[i][j];
+        return;
+    }
+    for (i = 0; i < N; i += 8)
+        for (j = 0; j < M; j += 8)
+            for (k = i; k < i + 8; k++) {
+                a0 = A[k][j];     a1 = A[k][j + 1];
+                a2 = A[k][j + 2]; a3 = A[k][j + 3];
+                a4 = A[k][j + 4]; a5 = A[k][j + 5];
+                a6 = A[k][j + 6]; a7 = A[k][j + 7];
+                B[j][k] = a0;     B[j + 1][k] = a1;
+                B[j + 2][k] = a2; B[j + 3][k] = a3;
+                B[j + 4][k] = a4; B[j + 5][k] = a5;
+                B[j + 6][k] = a6; B[j + 7][k] = a7;
+            }
+}
 
 /*
  * trans - A simple baseline transpose function, not optimized for the cache.
@@ -59,6 +159,7 @@ void registerFunctions()
     registerTransFunction(transpose_submit, transpose_submit_desc);
 
     /* Register any additional transpose functions */
+    registerTransFunction(block8, block8_desc);
     registerTransFunction(trans, trans_desc);
 
 }
@@ -81,4 +182,3 @@ int is_transpose(int M, int N, int A[N][M], int B[M][N])
     }
     return 1;
 }
-
